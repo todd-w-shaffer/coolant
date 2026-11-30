@@ -154,3 +154,87 @@ func TestGrantCores(t *testing.T) {
 		}
 	}
 }
+
+var budget12 = Budget{Cores: 12, MemMB: 16384}
+
+// lengths answers fixed remaining or estimated seconds by seq; a seq it
+// does not name has no estimate.
+func lengths(m map[int]float64) func(Ticket) (float64, bool) {
+	return func(t Ticket) (float64, bool) {
+		v, ok := m[t.Seq]
+		return v, ok
+	}
+}
+
+func TestBackfillAdmitsAShortJobThatEndsBeforeTheHeadCanStart(t *testing.T) {
+	running := []Ticket{tk(1, PriorityInteractive, "check", 7, 4096, false, StateRunning)}
+	waiting := []Ticket{
+		tk(2, PriorityLane, "check", 7, 4096, false, StateWaiting),
+		tk(3, PriorityLane, "files", 2, 2816, false, StateWaiting),
+		tk(4, PriorityLane, "files", 2, 2816, false, StateWaiting),
+	}
+	got := seqs(Backfill(running, waiting, budget12, lengths(map[int]float64{1: 600}), lengths(map[int]float64{2: 600, 3: 120, 4: 300})))
+	if !reflect.DeepEqual(got, []int{3, 4}) {
+		t.Fatalf("admitted = %v, want [3 4]", got)
+	}
+}
+
+func TestBackfillHoldsAJobThatWouldOutlastTheHeadsWait(t *testing.T) {
+	running := []Ticket{tk(1, PriorityInteractive, "check", 7, 4096, false, StateRunning)}
+	waiting := []Ticket{
+		tk(2, PriorityLane, "check", 7, 4096, false, StateWaiting),
+		tk(3, PriorityLane, "files", 2, 2816, false, StateWaiting),
+	}
+	got := seqs(Backfill(running, waiting, budget12, lengths(map[int]float64{1: 600}), lengths(map[int]float64{2: 600, 3: 900})))
+	if len(got) != 0 {
+		t.Fatalf("admitted = %v, want none", got)
+	}
+}
+
+func TestBackfillHoldsAJobWithNoEstimate(t *testing.T) {
+	running := []Ticket{tk(1, PriorityInteractive, "check", 7, 4096, false, StateRunning)}
+	waiting := []Ticket{
+		tk(2, PriorityLane, "check", 7, 4096, false, StateWaiting),
+		tk(3, PriorityLane, "files", 2, 2816, false, StateWaiting),
+	}
+	got := seqs(Backfill(running, waiting, budget12, lengths(map[int]float64{1: 600}), lengths(map[int]float64{2: 600})))
+	if len(got) != 0 {
+		t.Fatalf("admitted = %v, want none", got)
+	}
+}
+
+func TestBackfillHoldsEverythingWhenARunningJobHasNoEstimate(t *testing.T) {
+	running := []Ticket{tk(1, PriorityInteractive, "check", 7, 4096, false, StateRunning)}
+	waiting := []Ticket{
+		tk(2, PriorityLane, "check", 7, 4096, false, StateWaiting),
+		tk(3, PriorityLane, "files", 2, 2816, false, StateWaiting),
+	}
+	got := seqs(Backfill(running, waiting, budget12, lengths(nil), lengths(map[int]float64{2: 600, 3: 60})))
+	if len(got) != 0 {
+		t.Fatalf("admitted = %v, want none", got)
+	}
+}
+
+func TestBackfillHoldsAJobThatDoesNotFitTheFreeBudget(t *testing.T) {
+	running := []Ticket{tk(1, PriorityInteractive, "check", 7, 4096, false, StateRunning)}
+	waiting := []Ticket{
+		tk(2, PriorityLane, "check", 7, 4096, false, StateWaiting),
+		tk(3, PriorityLane, "files", 6, 2816, false, StateWaiting),
+		tk(4, PriorityLane, "files", 2, 13000, false, StateWaiting),
+	}
+	got := seqs(Backfill(running, waiting, budget12, lengths(map[int]float64{1: 600}), lengths(map[int]float64{2: 600, 3: 60, 4: 60})))
+	if len(got) != 0 {
+		t.Fatalf("admitted = %v, want none", got)
+	}
+}
+
+func TestBackfillAdmitsWhatStrictAdmitDoesFirst(t *testing.T) {
+	waiting := []Ticket{
+		tk(5, PriorityLane, "typecheck", 1, 1000, false, StateWaiting),
+		tk(6, PriorityLane, "typecheck", 1, 1000, false, StateWaiting),
+	}
+	got := seqs(Backfill(nil, waiting, budget8, lengths(nil), lengths(nil)))
+	if !reflect.DeepEqual(got, []int{5, 6}) {
+		t.Fatalf("admitted = %v, want [5 6]", got)
+	}
+}

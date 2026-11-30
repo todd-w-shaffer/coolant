@@ -153,6 +153,11 @@ func admit(ctx context.Context, s Settings, t Ticket, rec *Record) (env []string
 	if s.Poll > 0 {
 		q.Poll = s.Poll
 	}
+	// The records a job's estimate reads, once per job: with them the
+	// queue backfills, and without them it admits strictly.
+	if recs := ReadRecent(s.RecordsPath, recordsTail); len(recs) > 0 {
+		q.Estimate = func(t Ticket) (float64, bool) { return Estimate(recs, t.Class, t.Repo) }
+	}
 
 	if tv := envGet(s.Env, EnvTicket); tv != "" {
 		seq, pid, perr := parseTicketEnv(tv)

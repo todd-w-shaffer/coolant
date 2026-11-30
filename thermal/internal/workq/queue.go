@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -24,7 +25,11 @@ const DefaultPoll = 200 * time.Millisecond
 type Queue struct {
 	Dir  string
 	Poll time.Duration
-	lock *os.File
+	// Estimate answers a job's expected wall time in seconds, or false
+	// for none. Set, admission backfills (`Backfill`); nil, it is strict
+	// head-of-line (`Admit`).
+	Estimate func(Ticket) (float64, bool)
+	lock     *os.File
 }
 
 // Open makes (if needed) and opens the queue directory. An error means
@@ -118,7 +123,7 @@ func (q *Queue) Take(ctx context.Context, t Ticket, b Budget, enforce bool, onWa
 		t.Seq = seq
 		h.f = f
 		running, waiting := split(append(tickets, t))
-		admitted := Admit(running, waiting, b)
+		admitted := q.admit(running, waiting, b, time.Now())
 		h.WouldWait = !containsSeq(admitted, seq)
 		if !enforce {
 			h.noteOthers(running, b)
@@ -208,7 +213,7 @@ func (h *Hold) noteOthers(running []Ticket, b Budget) {
 // before the head next polls. Caller holds the queue lock.
 func (q *Queue) admissionPass(tickets []Ticket, b Budget) []Ticket {
 	running, waiting := split(tickets)
-	admitted := Admit(running, waiting, b)
+	admitted := q.admit(running, waiting, b, time.Now())
 	if len(admitted) == 0 {
 		return tickets
 	}
@@ -373,4 +378,23 @@ func signature(ts []Ticket) string {
 		fmt.Fprintf(&b, "%d:%s,", t.Seq, t.State)
 	}
 	return b.String()
+}
+
+// admit answers the waiting tickets that may start now: by `Backfill`
+// when the queue has an estimate, else by `Admit`. A running ticket's
+// remaining time is its estimate less the time since it started, at
+// least zero, so a job past its estimate lets nothing backfill.
+func (q *Queue) admit(running, waiting []Ticket, b Budget, now time.Time) []Ticket {
+	if q.Estimate == nil {
+		return Admit(running, waiting, b)
+	}
+	remaining := func(t Ticket) (float64, bool) {
+		e, ok := q.Estimate(t)
+		st, err := time.Parse(time.RFC3339, t.StartedAt)
+		if !ok || err != nil {
+			return 0, false
+		}
+		return math.Max(0, e-now.Sub(st).Seconds()), true
+	}
+	return Backfill(running, waiting, b, remaining, q.Estimate)
 }

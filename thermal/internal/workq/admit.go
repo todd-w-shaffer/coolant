@@ -89,3 +89,69 @@ func Admit(running, waiting []Ticket, b Budget) []Ticket {
 	}
 	return out
 }
+
+// Backfill answers what Admit admits, then each later waiter that may
+// start ahead of a head that cannot: one that fits the budget left now
+// and whose estimate ends before the head could start anyway, so no head
+// starts later than it would under Admit. The head's start is its
+// shadow: the time by which enough running jobs end, by `remaining`, for
+// its need to fit. A running job with no remaining time, a head that
+// never fits, or a waiter with no estimate backfills nothing.
+func Backfill(running, waiting []Ticket, b Budget, remaining, estimate func(Ticket) (float64, bool)) []Ticket {
+	out := Admit(running, waiting, b)
+	if len(out) == len(waiting) {
+		return out
+	}
+	head := waiting[len(out)]
+	type end struct {
+		at   float64
+		need Budget
+	}
+	var ends []end
+	var usedC, usedM int
+	for _, r := range running {
+		at, ok := remaining(r)
+		if !ok {
+			return out
+		}
+		need := r.Need(b)
+		ends = append(ends, end{at, need})
+		usedC += need.Cores
+		usedM += need.MemMB
+	}
+	for _, a := range out {
+		at, ok := estimate(a)
+		if !ok {
+			return out
+		}
+		need := a.Need(b)
+		ends = append(ends, end{at, need})
+		usedC += need.Cores
+		usedM += need.MemMB
+	}
+	sort.Slice(ends, func(i, j int) bool { return ends[i].at < ends[j].at })
+	need := head.Need(b)
+	shadow, freeC, freeM := -1.0, b.Cores-usedC, b.MemMB-usedM
+	for _, e := range ends {
+		freeC += e.need.Cores
+		freeM += e.need.MemMB
+		if need.Cores <= freeC && need.MemMB <= freeM {
+			shadow = e.at
+			break
+		}
+	}
+	if shadow < 0 {
+		return out
+	}
+	for _, w := range waiting[len(out)+1:] {
+		n := w.Need(b)
+		at, ok := estimate(w)
+		if !ok || at > shadow || usedC+n.Cores > b.Cores || usedM+n.MemMB > b.MemMB {
+			continue
+		}
+		out = append(out, w)
+		usedC += n.Cores
+		usedM += n.MemMB
+	}
+	return out
+}
