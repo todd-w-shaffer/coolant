@@ -91,12 +91,14 @@ func Admit(running, waiting []Ticket, b Budget) []Ticket {
 }
 
 // Backfill answers what Admit admits, then each later waiter that may
-// start ahead of a head that cannot: one that fits the budget left now
-// and whose estimate ends before the head could start anyway, so no head
-// starts later than it would under Admit. The head's start is its
-// shadow: the time by which enough running jobs end, by `remaining`, for
-// its need to fit. A running job with no remaining time, a head that
-// never fits, or a waiter with no estimate backfills nothing.
+// start ahead of a head that cannot, without making the head start later
+// than it would under Admit. The head starts at its shadow: the time by
+// which enough running jobs end, by `remaining`, for its need to fit;
+// what is free then beyond the head's need is the spare. A waiter that
+// fits the budget left now starts when its estimate ends by the shadow,
+// or when it fits the spare left, whatever its length, and then draws on
+// the spare. A running job with no remaining time or a head that never
+// fits backfills nothing; a waiter with no estimate takes the spare only.
 func Backfill(running, waiting []Ticket, b Budget, remaining, estimate func(Ticket) (float64, bool)) []Ticket {
 	out := Admit(running, waiting, b)
 	if len(out) == len(waiting) {
@@ -143,11 +145,18 @@ func Backfill(running, waiting []Ticket, b Budget, remaining, estimate func(Tick
 	if shadow < 0 {
 		return out
 	}
+	spareC, spareM := freeC-need.Cores, freeM-need.MemMB
 	for _, w := range waiting[len(out)+1:] {
 		n := w.Need(b)
-		at, ok := estimate(w)
-		if !ok || at > shadow || usedC+n.Cores > b.Cores || usedM+n.MemMB > b.MemMB {
+		if usedC+n.Cores > b.Cores || usedM+n.MemMB > b.MemMB {
 			continue
+		}
+		if at, ok := estimate(w); !ok || at > shadow {
+			if n.Cores > spareC || n.MemMB > spareM {
+				continue
+			}
+			spareC -= n.Cores
+			spareM -= n.MemMB
 		}
 		out = append(out, w)
 		usedC += n.Cores

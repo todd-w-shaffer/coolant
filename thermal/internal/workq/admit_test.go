@@ -179,27 +179,46 @@ func TestBackfillAdmitsAShortJobThatEndsBeforeTheHeadCanStart(t *testing.T) {
 	}
 }
 
-func TestBackfillHoldsAJobThatWouldOutlastTheHeadsWait(t *testing.T) {
-	running := []Ticket{tk(1, PriorityInteractive, "check", 7, 4096, false, StateRunning)}
+func TestBackfillHoldsAJobThatWouldOutlastTheHeadsWaitAndCrowdIt(t *testing.T) {
+	// At the shadow the head takes 7 of 8 cores, so a 2-core job still
+	// running then would hold the head back.
+	running := []Ticket{tk(1, PriorityInteractive, "check", 6, 2048, false, StateRunning)}
 	waiting := []Ticket{
-		tk(2, PriorityLane, "check", 7, 4096, false, StateWaiting),
-		tk(3, PriorityLane, "files", 2, 2816, false, StateWaiting),
+		tk(2, PriorityLane, "check", 7, 2048, false, StateWaiting),
+		tk(3, PriorityLane, "files", 2, 1024, false, StateWaiting),
 	}
-	got := seqs(Backfill(running, waiting, budget12, lengths(map[int]float64{1: 600}), lengths(map[int]float64{2: 600, 3: 900})))
+	got := seqs(Backfill(running, waiting, budget8, lengths(map[int]float64{1: 600}), lengths(map[int]float64{2: 600, 3: 900})))
 	if len(got) != 0 {
 		t.Fatalf("admitted = %v, want none", got)
 	}
 }
 
-func TestBackfillHoldsAJobWithNoEstimate(t *testing.T) {
+func TestBackfillHoldsAJobWithNoEstimateThatWouldCrowdTheHead(t *testing.T) {
+	running := []Ticket{tk(1, PriorityInteractive, "check", 6, 2048, false, StateRunning)}
+	waiting := []Ticket{
+		tk(2, PriorityLane, "check", 7, 2048, false, StateWaiting),
+		tk(3, PriorityLane, "files", 2, 1024, false, StateWaiting),
+	}
+	got := seqs(Backfill(running, waiting, budget8, lengths(map[int]float64{1: 600}), lengths(map[int]float64{2: 600})))
+	if len(got) != 0 {
+		t.Fatalf("admitted = %v, want none", got)
+	}
+}
+
+func TestBackfillAdmitsAnyJobThatFitsBesideTheHeadOnceItStarts(t *testing.T) {
+	// At the shadow the head takes 7 of 12 cores and leaves 5, so a
+	// 2-core job delays it however long it runs, estimate or none, and a
+	// third 2-core job does not fit what the second leaves.
 	running := []Ticket{tk(1, PriorityInteractive, "check", 7, 4096, false, StateRunning)}
 	waiting := []Ticket{
 		tk(2, PriorityLane, "check", 7, 4096, false, StateWaiting),
 		tk(3, PriorityLane, "files", 2, 2816, false, StateWaiting),
+		tk(4, PriorityLane, "files", 2, 2816, false, StateWaiting),
+		tk(5, PriorityLane, "files", 2, 2816, false, StateWaiting),
 	}
-	got := seqs(Backfill(running, waiting, budget12, lengths(map[int]float64{1: 600}), lengths(map[int]float64{2: 600})))
-	if len(got) != 0 {
-		t.Fatalf("admitted = %v, want none", got)
+	got := seqs(Backfill(running, waiting, budget12, lengths(map[int]float64{1: 600}), lengths(map[int]float64{2: 600, 3: 900})))
+	if !reflect.DeepEqual(got, []int{3, 4}) {
+		t.Fatalf("admitted = %v, want [3 4]", got)
 	}
 }
 
@@ -236,5 +255,36 @@ func TestBackfillAdmitsWhatStrictAdmitDoesFirst(t *testing.T) {
 	got := seqs(Backfill(nil, waiting, budget8, lengths(nil), lengths(nil)))
 	if !reflect.DeepEqual(got, []int{5, 6}) {
 		t.Fatalf("admitted = %v, want [5 6]", got)
+	}
+}
+
+func TestBackfillAdmitsAShortJobThatWouldCrowdTheHeadButEndsFirst(t *testing.T) {
+	running := []Ticket{tk(1, PriorityInteractive, "check", 6, 2048, false, StateRunning)}
+	waiting := []Ticket{
+		tk(2, PriorityLane, "check", 7, 2048, false, StateWaiting),
+		tk(3, PriorityLane, "files", 2, 1024, false, StateWaiting),
+	}
+	got := seqs(Backfill(running, waiting, budget8, lengths(map[int]float64{1: 600}), lengths(map[int]float64{2: 600, 3: 120})))
+	if !reflect.DeepEqual(got, []int{3}) {
+		t.Fatalf("admitted = %v, want [3]", got)
+	}
+}
+
+func TestBackfillStopsAtTheSpareThatEarlierBackfillsTook(t *testing.T) {
+	// 6 cores are free now, but at the shadow the head leaves 3: one
+	// 2-core job with no estimate takes the spare, and the next waits.
+	running := []Ticket{
+		tk(1, PriorityInteractive, "check", 4, 2048, false, StateRunning),
+		tk(2, PriorityInteractive, "lint", 2, 1024, false, StateRunning),
+	}
+	waiting := []Ticket{
+		tk(3, PriorityLane, "check", 7, 2048, false, StateWaiting),
+		tk(4, PriorityLane, "files", 2, 1024, false, StateWaiting),
+		tk(5, PriorityLane, "files", 2, 1024, false, StateWaiting),
+		tk(6, PriorityLane, "files", 2, 1024, false, StateWaiting),
+	}
+	got := seqs(Backfill(running, waiting, budget12, lengths(map[int]float64{1: 600, 2: 1200}), lengths(map[int]float64{3: 600})))
+	if !reflect.DeepEqual(got, []int{4}) {
+		t.Fatalf("admitted = %v, want [4]", got)
 	}
 }

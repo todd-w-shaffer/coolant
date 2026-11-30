@@ -342,24 +342,24 @@ func TestOpenFailsOnUnusableDir(t *testing.T) {
 func TestQueueAdmitBackfillsFromEachRunningJobsTimeLeft(t *testing.T) {
 	now := time.Date(2026, 11, 30, 22, 0, 0, 0, time.UTC)
 	started := func(ago time.Duration) Ticket {
-		r := tk(1, PriorityInteractive, "check", 7, 4096, false, StateRunning)
+		r := tk(1, PriorityInteractive, "check", 6, 2048, false, StateRunning)
 		r.StartedAt = now.Add(-ago).Format(time.RFC3339)
 		return r
 	}
 	waiting := []Ticket{
-		tk(2, PriorityLane, "check", 7, 4096, false, StateWaiting),
-		tk(3, PriorityLane, "files", 2, 2816, false, StateWaiting),
+		tk(2, PriorityLane, "suite", 7, 2048, false, StateWaiting),
+		tk(3, PriorityLane, "files", 2, 1024, false, StateWaiting),
 	}
 	q := &Queue{Estimate: func(t Ticket) (float64, bool) {
-		return map[string]float64{"check": 700, "files": 120}[t.Class], true
+		return map[string]float64{"check": 700, "suite": 700, "files": 120}[t.Class], true
 	}}
-	if got := seqs(q.admit([]Ticket{started(100 * time.Second)}, waiting, budget12, now)); !reflect.DeepEqual(got, []int{3}) {
+	if got := seqs(q.admit([]Ticket{started(100 * time.Second)}, waiting, budget8, now)); !reflect.DeepEqual(got, []int{3}) {
 		t.Fatalf("600s left: admitted = %v, want [3]", got)
 	}
-	if got := seqs(q.admit([]Ticket{started(650 * time.Second)}, waiting, budget12, now)); len(got) != 0 {
+	if got := seqs(q.admit([]Ticket{started(650 * time.Second)}, waiting, budget8, now)); len(got) != 0 {
 		t.Fatalf("50s left: admitted = %v, want none", got)
 	}
-	if got := seqs((&Queue{}).admit([]Ticket{started(100 * time.Second)}, waiting, budget12, now)); len(got) != 0 {
+	if got := seqs((&Queue{}).admit([]Ticket{started(100 * time.Second)}, waiting, budget8, now)); len(got) != 0 {
 		t.Fatalf("no estimate: admitted = %v, want none", got)
 	}
 }

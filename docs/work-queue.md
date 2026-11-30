@@ -116,11 +116,13 @@ In enforce mode, a job is admitted while the running total plus its own
 weight fits both the core budget and the memory ceiling. A job is also
 admitted when nothing is running, so an oversized job runs alone rather
 than never. Waiting jobs are served interactive first, then first come,
-first served. A smaller job behind a head that cannot start yet starts
-ahead of it when it fits what is free and its estimate ends before the
-running jobs free room for the head, so the head never starts later
-than it would have. A job with no estimate, or a running job past its
-estimate, lets nothing pass the head. A running job is never stopped.
+first served. A job behind a head that cannot start yet starts ahead of
+it when it fits what is free now and either its estimate ends before the
+running jobs free room for the head, or it fits beside the head once the
+head starts, whatever its length. Either way the head never starts later
+than it would have. A running job with no estimate lets nothing pass the
+head, and a running job past its estimate leaves the second way only. A
+running job is never stopped.
 
 A waiting job prints one line to stderr naming what is ahead of it, and
 prints again each time that changes:
