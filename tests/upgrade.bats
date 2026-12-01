@@ -212,3 +212,76 @@ EOF
   # Curl path was used — the binary's contents now reflect the stub.
   grep -q '0.6.0' "$TEST_TMPDIR/bin/thermo"
 }
+
+# Stub thermo whose 'upgrade' fails, so upgrade.sh takes the curl
+# fallback. Snapshot it so a test can prove the install survived.
+_stub_old_thermo() {
+  mkdir -p "$TEST_TMPDIR/bin" "$TEST_TMPDIR/stub"
+  cat > "$TEST_TMPDIR/bin/thermo" << 'EOF'
+#!/bin/bash
+if [ "$1" = "upgrade" ]; then exit 1; fi
+if [ "$1" = "--version" ]; then echo "0.4.0"; fi
+EOF
+  chmod +x "$TEST_TMPDIR/bin/thermo"
+  cp "$TEST_TMPDIR/bin/thermo" "$TEST_TMPDIR/thermo-snapshot"
+}
+
+@test "upgrade.sh fallback keeps the installed binary when the download is cut off" {
+  _stub_old_thermo
+  # Stub curl: write a partial body to the -o target, then fail the way
+  # curl does on a dropped connection (exit 18, partial file).
+  cat > "$TEST_TMPDIR/stub/curl" << 'EOF'
+#!/bin/bash
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-o" ]; then
+    printf '\xcf\xfa\xed\xfe' > "$2"
+    exit 18
+  fi
+  shift
+done
+exit 0
+EOF
+  chmod +x "$TEST_TMPDIR/stub/curl"
+
+  PATH="$TEST_TMPDIR/bin:$TEST_TMPDIR/stub:$PATH" run bash "$PROJECT_ROOT/scripts/upgrade.sh"
+  diff -q "$TEST_TMPDIR/bin/thermo" "$TEST_TMPDIR/thermo-snapshot"
+}
+
+@test "upgrade.sh fallback keeps the installed binary when the download is empty" {
+  _stub_old_thermo
+  # Stub curl: exit 0 with an empty body.
+  cat > "$TEST_TMPDIR/stub/curl" << 'EOF'
+#!/bin/bash
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-o" ]; then
+    : > "$2"
+    exit 0
+  fi
+  shift
+done
+exit 0
+EOF
+  chmod +x "$TEST_TMPDIR/stub/curl"
+
+  PATH="$TEST_TMPDIR/bin:$TEST_TMPDIR/stub:$PATH" run bash "$PROJECT_ROOT/scripts/upgrade.sh"
+  diff -q "$TEST_TMPDIR/bin/thermo" "$TEST_TMPDIR/thermo-snapshot"
+}
+
+@test "upgrade.sh fallback leaves no temp file beside the binary" {
+  _stub_old_thermo
+  cat > "$TEST_TMPDIR/stub/curl" << 'EOF'
+#!/bin/bash
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-o" ]; then
+    printf '\xcf\xfa' > "$2"
+    exit 18
+  fi
+  shift
+done
+exit 0
+EOF
+  chmod +x "$TEST_TMPDIR/stub/curl"
+
+  PATH="$TEST_TMPDIR/bin:$TEST_TMPDIR/stub:$PATH" run bash "$PROJECT_ROOT/scripts/upgrade.sh"
+  [ "$(ls -A "$TEST_TMPDIR/bin")" = "thermo" ]
+}

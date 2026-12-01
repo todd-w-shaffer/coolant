@@ -59,21 +59,34 @@ fi
 
 # ── upgrade thermo ─────────────────────────────────
 # Prefer the in-binary `thermo upgrade` subcommand — atomic sibling-temp
-# + os.Rename swap, safe against partial downloads. Falls back to the
-# legacy in-place curl for binaries that predate the subcommand or
-# can't run at all (corrupt, exec-permission lost, etc.).
+# + os.Rename swap, safe against partial downloads. Falls back to curl
+# for binaries that predate the subcommand or can't run at all (corrupt,
+# exec-permission lost, etc.). The fallback downloads to a sibling temp
+# file and renames it over the binary only when the download completed
+# and is non-empty, so a dropped connection leaves the install intact.
+# The temp file is a sibling so the rename stays on one filesystem.
 NEW_THERMO_VERSION=""
+THERMO_TMP=""
+cleanup_thermo_tmp() {
+  if [ -n "$THERMO_TMP" ]; then
+    rm -f "$THERMO_TMP"
+  fi
+}
+trap cleanup_thermo_tmp EXIT
 if [ -n "$THERMO_BIN" ]; then
   if "$THERMO_BIN" upgrade >/dev/null 2>&1; then
     NEW_THERMO_VERSION=$("$THERMO_BIN" --version 2>/dev/null || echo "unknown")
   else
     ASSET="thermo-darwin-${ARCH}"
     URL="https://github.com/${REPO}/releases/latest/download/${ASSET}"
-    if curl -fsSL "$URL" -o "$THERMO_BIN" 2>/dev/null; then
-      chmod +x "$THERMO_BIN"
+    NEW_THERMO_VERSION="$OLD_THERMO_VERSION"
+    if THERMO_TMP=$(mktemp "${THERMO_BIN}.upgrade.XXXXXX" 2>/dev/null) \
+      && curl -fsSL "$URL" -o "$THERMO_TMP" 2>/dev/null \
+      && [ -s "$THERMO_TMP" ] \
+      && chmod +x "$THERMO_TMP" \
+      && mv -f "$THERMO_TMP" "$THERMO_BIN"; then
+      THERMO_TMP=""
       NEW_THERMO_VERSION=$("$THERMO_BIN" --version 2>/dev/null || echo "unknown")
-    else
-      NEW_THERMO_VERSION="$OLD_THERMO_VERSION"
     fi
   fi
 fi
