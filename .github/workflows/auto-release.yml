@@ -3,6 +3,10 @@ name: Auto-release thermal binary
 on:
   push:
     branches: [main]
+    # This filter is the loop guard. The stamp step pushes a commit to main,
+    # and only these paths decide whether that push starts this workflow
+    # again. Keep every file the stamp commit adds outside them:
+    # tests/release_stamp.bats fails when one matches.
     paths:
       - 'thermal/**'
       - 'scripts/**'
@@ -54,6 +58,8 @@ jobs:
           CGO_ENABLED=1 GOARCH=arm64 go build -ldflags "$LDFLAGS" -o ../bin/thermo-darwin-arm64 ./cmd/thermal/
           CGO_ENABLED=1 GOARCH=amd64 go build -ldflags "$LDFLAGS" -o ../bin/thermo-darwin-amd64 ./cmd/thermal/
 
+      # Every file added here must stay outside the push trigger's paths
+      # filter, or this push starts the next release.
       - name: Commit version stamps
         run: |
           git config user.name "github-actions[bot]"
