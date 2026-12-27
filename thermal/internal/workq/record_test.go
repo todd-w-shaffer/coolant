@@ -90,6 +90,23 @@ func TestEstimateUsesOnlyTheLatestTwenty(t *testing.T) {
 	}
 }
 
+func TestEstimateIgnoresNestedRecordsOfUnderASecond(t *testing.T) {
+	recs := []Record{
+		{Class: "design", Repo: "/a", WallS: 80},
+		{Class: "design", Repo: "/a", WallS: 90, Nested: true},
+	}
+	for range 30 {
+		recs = append(recs, Record{Class: "design", Repo: "/a", WallS: 0.01, Nested: true})
+	}
+	if got, ok := Estimate(recs, "design", "/a"); !ok || got != 85 {
+		t.Errorf("estimate = %v %v, want 85 (median of 80,90)", got, ok)
+	}
+	recs = append(recs, Record{Class: "build", Repo: "/a", WallS: 0.4})
+	if got, ok := Estimate(recs, "build", "/a"); !ok || got != 0.4 {
+		t.Errorf("quick top-level job = %v %v, want 0.4", got, ok)
+	}
+}
+
 func TestHorizonEstimatesStartsAgainstTheBudget(t *testing.T) {
 	now := time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC)
 	started := now.Add(-60 * time.Second).Format(time.RFC3339)

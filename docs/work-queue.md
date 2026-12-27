@@ -285,5 +285,6 @@ else. `--since` and `--until` keep records whose start is in that window.
 
 `waiting` is in service order. An estimate is the median `wall_s` of the
 last 20 records of the same class in the same repo, else the same class
-anywhere. `known` is false when there are no records for the job, or when
+anywhere. A `nested` record of under a second is left out: a test that
+runs a stub through the door writes those. `known` is false when there are no records for the job, or when
 it waits behind a job with no records.

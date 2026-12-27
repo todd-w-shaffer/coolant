@@ -113,7 +113,9 @@ func ReadRecent(path string, maxBytes int64) []Record {
 const estimateWindow = 20
 
 // Estimate answers the median wall time of the latest records for the
-// same class in the same repo, else the same class anywhere.
+// same class in the same repo, else the same class anywhere. It ignores
+// a nested record of under a second: a test that runs a stub through the
+// door leaves those by the dozen, and they say nothing of the real job.
 func Estimate(recs []Record, class, repo string) (float64, bool) {
 	if v, ok := medianWall(recs, func(r Record) bool { return r.Class == class && r.Repo == repo }); ok {
 		return v, true
@@ -124,7 +126,8 @@ func Estimate(recs []Record, class, repo string) (float64, bool) {
 func medianWall(recs []Record, match func(Record) bool) (float64, bool) {
 	var walls []float64
 	for i := len(recs) - 1; i >= 0 && len(walls) < estimateWindow; i-- {
-		if match(recs[i]) {
+		stub := recs[i].Nested && recs[i].WallS < 1
+		if match(recs[i]) && !stub {
 			walls = append(walls, recs[i].WallS)
 		}
 	}
